@@ -2037,6 +2037,8 @@ function calcVtCt(){const q=parseFloat(document.getElementById('mc_qtd').value)|
 async function salvarCt(){
   const num=document.getElementById('mc_numero').value.trim(),comp=document.getElementById('mc_comprador').value.trim();
   if(!num||!comp){toast('Preencha Nº e Comprador!',true);return;}
+  const oldCt=editCt?cts.find(c=>c.id===editCt):null;
+  const oldNumero=oldCt?String(oldCt.numero):null;
   // Coletar comissionários selecionados
   const comissionarios_ct=coms.filter(cm=>{const el=document.getElementById('mc_com_'+cm.id);return el&&el.checked;}).map(cm=>({
     id:cm.id,nome:cm.nome,valor:parseFloat((document.getElementById('mc_com_val_'+cm.id)||{value:'0'}).value)||cm.valor||0
@@ -2045,6 +2047,17 @@ async function salvarCt(){
   if(editCt)cts=cts.map(c=>c.id===editCt?obj:c);else cts.push(obj);
   showLoading('Salvando contrato...');
   await saveCts();
+  // Se o número do contrato mudou, propagar para todos os embarques vinculados
+  if(editCt&&oldNumero&&oldNumero!==num){
+    const embsAfetados=embs.filter(d=>String(d.contrato)===oldNumero);
+    if(embsAfetados.length){
+      for(const d of embsAfetados){d.contrato=num;}
+      try{
+        await fetch(`${SB_URL}/rest/v1/embarques`,{method:'POST',headers:{'apikey':SB_KEY,'Authorization':'Bearer '+SB_KEY,'Content-Type':'application/json','Prefer':'resolution=merge-duplicates,return=minimal'},body:JSON.stringify(embsAfetados.map(d=>({id:d.id,data:d})))});
+      }catch(e){console.error('sync contrato->embarques error:',e);}
+      toast(`Contrato renomeado. ${embsAfetados.length} embarque(s) atualizado(s).`);
+    }
+  }
   // Recarregar do banco para confirmar
   try{
     const rc=await fetch(`${SB_URL}/rest/v1/contratos?select=data&order=id`,{headers:{'apikey':SB_KEY,'Authorization':'Bearer '+SB_KEY}}).then(r=>r.json()).then(d=>d.map?d.map(x=>x.data):[]);
@@ -2982,12 +2995,9 @@ function renderFluxo(){
       if(ano&&y!==ano)return false;
       if(mes&&m!==mes)return false;
     }
-    // Excluir embarques de contratos com distribuição 100% paga
+    // Contrato já distribuído (sócios salvos) sai do Fluxo de Caixa
     const ctO=cts.find(c=>c.numero==d.contrato);
-    if(ctO&&ctO.distribuicao_socios&&ctO.distribuicao_socios.length>0){
-      const todoPago=ctO.distribuicao_socios.every(s=>s.pago);
-      if(todoPago)return false;
-    }
+    if(ctO&&ctO.distribuicao_socios&&ctO.distribuicao_socios.length>0)return false;
     return true;
   });
   // A receber LÍQUIDO — desconta fundo por contrato
